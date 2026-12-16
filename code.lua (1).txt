@@ -1,0 +1,1121 @@
+-- KATSKUKO HUB v1.3
+-- Steal a Brainrot | Delta Executor
+-- Исправлены: Метки, Темы, Noclip, Авто-кража, ESP-таймеры, Сайлент-аим дубинкой, Уведомления + Антенна 15s
+
+local Rayfield = loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
+
+local Players = game:GetService("Players")
+local Workspace = game:GetService("Workspace")
+local RunService = game:GetService("RunService")
+local HttpService = game:GetService("HttpService")
+local VirtualUser = game:GetService("VirtualUser")
+
+local LocalPlayer = Players.LocalPlayer
+
+-- ==========================================
+-- КОНФИГ
+-- ==========================================
+local ConfigFile = "KatsukoHub_v13.json"
+local Settings = {
+    Theme = "Default",
+    AutoSteal = false,
+    StealDelay = 0.25,
+    AutoCollect = false,
+    CollectDelay = 1.0,
+    AntiAFK = true,
+    SilentBatAim = false,
+    AutoSwingBat = false,
+    AimRadius = 25,
+    AimSmoothness = 0.45,
+    ShowBaseTimers = true,
+    AntiKick = true,
+    AntiCheatBypass = true,
+    Noclip = false,
+    AntiStun = false,
+    Waypoints = {},
+    BrainrotAlerts = false,
+    AlertRarity = "Brainrot God",
+    AntennaDuration = 15
+}
+
+local function SaveSettings()
+    pcall(function()
+        if writefile then
+            writefile(ConfigFile, HttpService:JSONEncode(Settings))
+        end
+    end)
+end
+
+local function LoadSettings()
+    pcall(function()
+        if isfile and readfile and isfile(ConfigFile) then
+            local decoded = HttpService:JSONDecode(readfile(ConfigFile))
+            if type(decoded) == "table" then
+                for k, v in pairs(decoded) do
+                    if Settings[k] ~= nil and type(v) == type(Settings[k]) then
+                        Settings[k] = v
+                    end
+                end
+            end
+        end
+    end)
+end
+LoadSettings()
+
+-- ==========================================
+-- БАЙПАС АНТИКИКА / АНТИЧИТА
+-- ==========================================
+local originalNamecall
+local antiKickEnabled = Settings.AntiKick
+local antiCheatEnabled = Settings.AntiCheatBypass
+
+local function SetupBypass()
+    if not getrawmetatable or not setreadonly or not newcclosure or not getnamecallmethod then
+        return
+    end
+    local mt = getrawmetatable(game)
+    if not mt or originalNamecall then
+        return
+    end
+    setreadonly(mt, false)
+    originalNamecall = mt.__namecall
+    mt.__namecall = newcclosure(function(self, ...)
+        local method = getnamecallmethod()
+        if antiKickEnabled and method == "Kick" then
+            return task.wait(9e9)
+        end
+        if antiCheatEnabled and (method == "FireServer" or method == "InvokeServer") then
+            local objName = tostring(self):lower()
+            if objName:find("kick") or objName:find("ban") or objName:find("anticheat") or objName:find("ac_") or objName:find("exploit") then
+                return nil
+            end
+        end
+        return originalNamecall(self, ...)
+    end)
+    setreadonly(mt, true)
+end
+pcall(SetupBypass)
+
+-- ==========================================
+-- ОКНО И СМЕНА ТЕМЫ
+-- ==========================================
+local Window = Rayfield:CreateWindow({
+    Name = "KATSKUKO HUB v1.3",
+    LoadingTitle = "Загрузка Katsuko Hub...",
+    LoadingSubtitle = "Steal a Brainrot | Delta",
+    Theme = Settings.Theme,
+    ToggleUIKeybind = "K",
+    ConfigurationSaving = {
+        Enabled = true,
+        FolderName = "KatsukoHub",
+        FileName = "Config_v13"
+    },
+    KeySystem = false
+})
+
+local function ApplyTheme(themeName)
+    Settings.Theme = themeName
+    SaveSettings()
+    local ok = pcall(function()
+        if Window and Window.ModifyTheme then
+            Window:ModifyTheme(themeName)
+        elseif Rayfield and Rayfield.ChangeTheme then
+            Rayfield:ChangeTheme(themeName)
+        end
+    end)
+    return ok
+end
+
+-- ==========================================
+-- ХЕЛПЕРЫ
+-- ==========================================
+local function GetChar()
+    local c = LocalPlayer.Character
+    if c and c:FindFirstChild("Humanoid") and c.Humanoid.Health > 0 then
+        return c
+    end
+    return nil
+end
+
+local function GetHRP()
+    local c = GetChar()
+    return c and c:FindFirstChild("HumanoidRootPart")
+end
+
+local noclipActive = Settings.Noclip
+
+local function SafeTeleport(cf)
+    local hrp = GetHRP()
+    if not hrp then
+        return false
+    end
+    local char = LocalPlayer.Character
+    local prevStates = {}
+    if char then
+        for _, part in ipairs(char:GetDescendants()) do
+            if part:IsA("BasePart") then
+                prevStates[part] = part.CanCollide
+                part.CanCollide = false
+                part.AssemblyLinearVelocity = Vector3.zero
+                part.AssemblyAngularVelocity = Vector3.zero
+            end
+        end
+    end
+
+    for _ = 1, 5 do
+        hrp.CFrame = cf
+        hrp.AssemblyLinearVelocity = Vector3.zero
+        hrp.AssemblyAngularVelocity = Vector3.zero
+        RunService.Heartbeat:Wait()
+    end
+
+    if char and not noclipActive then
+        for part, canCol in pairs(prevStates) do
+            if part and part.Parent and part.Name ~= "HumanoidRootPart" then
+                part.CanCollide = canCol
+            end
+        end
+    end
+    return true
+end
+
+local function PlayAlertSound()
+    pcall(function()
+        local gui = LocalPlayer:WaitForChild("PlayerGui", 5)
+        if not gui then return end
+        local sound = Instance.new("Sound")
+        sound.SoundId = "rbxassetid://9120386436"
+        sound.Volume = 4
+        sound.Parent = gui
+        sound:Play()
+        task.delay(6, function()
+            if sound and sound.Parent then
+                sound:Destroy()
+            end
+        end)
+    end)
+end
+
+-- ==========================================
+-- ВКЛАДКА 1: ГЛАВНАЯ + ФИЧИ
+-- ==========================================
+local MainTab = Window:CreateTab("Главная", 4483362458)
+MainTab:CreateSection("Защита и фичи")
+
+MainTab:CreateToggle({
+    Name = "Байпас антикика",
+    CurrentValue = Settings.AntiKick,
+    Flag = "AntiKick",
+    Callback = function(v)
+        Settings.AntiKick = v
+        antiKickEnabled = v
+        SaveSettings()
+    end
+})
+
+MainTab:CreateToggle({
+    Name = "Обход античита",
+    CurrentValue = Settings.AntiCheatBypass,
+    Flag = "AntiCheatBypass",
+    Callback = function(v)
+        Settings.AntiCheatBypass = v
+        antiCheatEnabled = v
+        SaveSettings()
+    end
+})
+
+MainTab:CreateToggle({
+    Name = "Anti-AFK",
+    CurrentValue = Settings.AntiAFK,
+    Flag = "AntiAFK",
+    Callback = function(v)
+        Settings.AntiAFK = v
+        SaveSettings()
+    end
+})
+
+MainTab:CreateToggle({
+    Name = "Авто-сбор денег с базы",
+    CurrentValue = Settings.AutoCollect,
+    Flag = "AutoCollect",
+    Callback = function(v)
+        Settings.AutoCollect = v
+        SaveSettings()
+    end
+})
+
+MainTab:CreateButton({
+    Name = "Применить защиту сейчас",
+    Callback = function()
+        pcall(SetupBypass)
+        Rayfield:Notify({ Title = "Защита", Content = "Байпасы применены", Duration = 3 })
+    end
+})
+
+-- ==========================================
+-- ВКЛАДКА 2: КРАЖА
+-- ==========================================
+local StealTab = Window:CreateTab("Кража", 4483362458)
+local StealKeywords = { "steal", "grab", "pick", "take", "украсть", "взять", "collect", "собрать" }
+
+local function GetPromptPart(prompt)
+    local p = prompt.Parent
+    if not p then return nil end
+    if p:IsA("BasePart") then return p end
+    if p:IsA("Attachment") and p.Parent and p.Parent:IsA("BasePart") then return p.Parent end
+    if p:IsA("Model") then return p.PrimaryPart or p:FindFirstChildWhichIsA("BasePart", true) end
+    return p:FindFirstChildWhichIsA("BasePart", true)
+end
+
+local function FindNearestStealPrompt()
+    local hrp = GetHRP()
+    if not hrp then return nil, nil, math.huge end
+
+    local bestPrompt, bestPart, bestDist = nil, nil, math.huge
+    for _, desc in ipairs(Workspace:GetDescendants()) do
+        if desc:IsA("ProximityPrompt") and desc.Enabled then
+            local combined = (desc.Name .. " " .. (desc.ActionText or "") .. " " .. (desc.ObjectText or "")):lower()
+            local matched = false
+            for _, kw in ipairs(StealKeywords) do
+                if combined:find(kw, 1, true) then
+                    matched = true
+                    break
+                end
+            end
+            if matched then
+                local part = GetPromptPart(desc)
+                if part then
+                    local dist = (hrp.Position - part.Position).Magnitude
+                    if dist < bestDist then
+                        bestDist = dist
+                        bestPrompt = desc
+                        bestPart = part
+                    end
+                end
+            end
+        end
+    end
+    return bestPrompt, bestPart, bestDist
+end
+
+local function FirePrompt(prompt)
+    if not prompt or not prompt.Parent then return false end
+    pcall(function()
+        prompt.HoldDuration = 0
+        prompt.RequiresLineOfSight = false
+        if prompt.MaxActivationDistance < 75 then
+            prompt.MaxActivationDistance = 75
+        end
+    end)
+
+    local fired = false
+    if type(fireproximityprompt) == "function" then
+        fired = pcall(fireproximityprompt, prompt)
+    end
+    if not fired then
+        pcall(function()
+            prompt:InputHoldBegin()
+            task.wait(0.05)
+            prompt:InputHoldEnd()
+            fired = true
+        end)
+    end
+    return fired
+end
+
+local function FastSteal(prompt, part)
+    if not prompt then return false end
+    local hrp = GetHRP()
+    if part and hrp and (hrp.Position - part.Position).Magnitude > 10 then
+        SafeTeleport(CFrame.new(part.Position + Vector3.new(0, 3, 0)))
+        task.wait(0.1)
+    end
+    return FirePrompt(prompt)
+end
+
+StealTab:CreateSection("Кража брейнротов")
+
+StealTab:CreateButton({
+    Name = "Украсть ближайший брейнрот",
+    Callback = function()
+        local p, part, dist = FindNearestStealPrompt()
+        if not p then
+            Rayfield:Notify({ Title = "Не найдено", Content = "Поблизости нет подходящих промптов", Duration = 3 })
+            return
+        end
+        FastSteal(p, part)
+        Rayfield:Notify({ Title = "Кража", Content = string.format("Попытка кражи (%d studs)", math.floor(dist)), Duration = 3 })
+    end
+})
+
+StealTab:CreateToggle({
+    Name = "Авто-кража",
+    CurrentValue = Settings.AutoSteal,
+    Flag = "AutoSteal",
+    Callback = function(v)
+        Settings.AutoSteal = v
+        SaveSettings()
+    end
+})
+
+StealTab:CreateSlider({
+    Name = "Задержка авто-кражи",
+    Range = { 0.1, 2 },
+    Increment = 0.1,
+    Suffix = " сек.",
+    CurrentValue = Settings.StealDelay,
+    Flag = "StealDelay",
+    Callback = function(v)
+        Settings.StealDelay = v
+        SaveSettings()
+    end
+})
+
+-- ==========================================
+-- ВКЛАДКА 3: МЕТКИ (ИСПРАВЛЕНО)
+-- ==========================================
+local WaypointTab = Window:CreateTab("Метки", 4483362458)
+local currentWaypointInput = ""
+local selectedWaypoint = nil
+
+local function GetWaypointOptions()
+    local list = {}
+    for name in pairs(Settings.Waypoints) do
+        table.insert(list, name)
+    end
+    table.sort(list)
+    if #list == 0 then
+        table.insert(list, "Нет меток")
+    end
+    return list
+end
+
+WaypointTab:CreateInput({
+    Name = "Название новой метки",
+    PlaceholderText = "Введите название (например: База)",
+    RemoveTextAfterFocusLost = false,
+    Flag = "WaypointNameInput",
+    Callback = function(text)
+        currentWaypointInput = tostring(text or "")
+    end
+})
+
+local waypointDropdown = WaypointTab:CreateDropdown({
+    Name = "Список меток",
+    Options = GetWaypointOptions(),
+    CurrentOption = GetWaypointOptions()[1],
+    Flag = "WaypointSelectDropdown",
+    Callback = function(option)
+        local chosen = type(option) == "table" and option[1] or option
+        if chosen and chosen ~= "Нет меток" then
+            selectedWaypoint = chosen
+        end
+    end
+})
+
+local function RefreshWaypointDropdown(selectName)
+    local opts = GetWaypointOptions()
+    if selectName and Settings.Waypoints[selectName] then
+        selectedWaypoint = selectName
+    elseif not selectedWaypoint or not Settings.Waypoints[selectedWaypoint] then
+        selectedWaypoint = opts[1] ~= "Нет меток" and opts[1] or nil
+    end
+    pcall(function()
+        waypointDropdown:Refresh(opts, selectedWaypoint or opts[1])
+    end)
+end
+
+WaypointTab:CreateButton({
+    Name = "Создать метку здесь",
+    Callback = function()
+        local cleanName = currentWaypointInput:gsub("^%s+", ""):gsub("%s+$", "")
+        if cleanName == "" then
+            Rayfield:Notify({ Title = "Ошибка", Content = "Сначала введите название метки", Duration = 3 })
+            return
+        end
+        local hrp = GetHRP()
+        if not hrp then
+            Rayfield:Notify({ Title = "Ошибка", Content = "Персонаж ещё не появился", Duration = 3 })
+            return
+        end
+        Settings.Waypoints[cleanName] = {
+            x = hrp.Position.X,
+            y = hrp.Position.Y,
+            z = hrp.Position.Z
+        }
+        SaveSettings()
+        RefreshWaypointDropdown(cleanName)
+        Rayfield:Notify({ Title = "Метка сохранена", Content = "Метка: " .. cleanName, Duration = 3 })
+    end
+})
+
+WaypointTab:CreateButton({
+    Name = "Телепорт к выбранной метке",
+    Callback = function()
+        if not selectedWaypoint or not Settings.Waypoints[selectedWaypoint] then
+            Rayfield:Notify({ Title = "Ошибка", Content = "Выберите сохранённую метку", Duration = 3 })
+            return
+        end
+        local wp = Settings.Waypoints[selectedWaypoint]
+        SafeTeleport(CFrame.new(wp.x, wp.y + 3, wp.z))
+        Rayfield:Notify({ Title = "Телепорт", Content = "К метке: " .. selectedWaypoint, Duration = 3 })
+    end
+})
+
+WaypointTab:CreateButton({
+    Name = "Удалить все метки",
+    Callback = function()
+        Settings.Waypoints = {}
+        selectedWaypoint = nil
+        SaveSettings()
+        RefreshWaypointDropdown()
+        Rayfield:Notify({ Title = "Готово", Content = "Все метки удалены", Duration = 3 })
+    end
+})
+
+-- ==========================================
+-- ВКЛАДКА 4: ЗАЩИТА (NOCLIP + ANTI-STUN)
+-- ==========================================
+local ProtectTab = Window:CreateTab("Защита", 4483362458)
+local noclipConn
+
+local function StartNoclip()
+    noclipActive = true
+    if noclipConn then return end
+    noclipConn = RunService.Stepped:Connect(function()
+        if not noclipActive then return end
+        local char = LocalPlayer.Character
+        if not char then return end
+        for _, part in ipairs(char:GetDescendants()) do
+            if part:IsA("BasePart") then
+                part.CanCollide = false
+            end
+        end
+    end)
+end
+
+local function StopNoclip()
+    noclipActive = false
+    if noclipConn then
+        noclipConn:Disconnect()
+        noclipConn = nil
+    end
+    local char = LocalPlayer.Character
+    if char then
+        for _, part in ipairs(char:GetDescendants()) do
+            if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
+                part.CanCollide = true
+            end
+        end
+    end
+end
+
+local antiStunActive = Settings.AntiStun
+local antiStunConn
+
+local function CleanCharacter(char)
+    if not char then return end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not hum then return end
+    if hum.PlatformStand then hum.PlatformStand = false end
+    if hum.Sit then hum.Sit = false end
+    local st = hum:GetState()
+    if st == Enum.HumanoidStateType.Physics or st == Enum.HumanoidStateType.Ragdoll or st == Enum.HumanoidStateType.FallingDown then
+        pcall(function() hum:ChangeState(Enum.HumanoidStateType.Running) end)
+    end
+    for _, v in ipairs(char:GetDescendants()) do
+        if v:IsA("BallSocketConstraint") or v:IsA("HingeConstraint") or v:IsA("RopeConstraint") then
+            pcall(function() v:Destroy() end)
+        elseif v:IsA("Motor6D") and not v.Enabled then
+            v.Enabled = true
+        end
+    end
+end
+
+local function DisableBadStates()
+    local char = LocalPlayer.Character
+    if not char then return end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not hum then return end
+    pcall(function()
+        hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, false)
+        hum:SetStateEnabled(Enum.HumanoidStateType.PlatformStanding, false)
+        hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false)
+        hum:SetStateEnabled(Enum.HumanoidStateType.Physics, false)
+    end)
+end
+
+local function StartAntiStun()
+    antiStunActive = true
+    DisableBadStates()
+    if antiStunConn then return end
+    antiStunConn = RunService:BindToRenderStep("KatsukoAntiStun", Enum.RenderPriority.Last.Value + 1, function()
+        if not antiStunActive then return end
+        if LocalPlayer.Character then
+            CleanCharacter(LocalPlayer.Character)
+        end
+    end)
+end
+
+local function StopAntiStun()
+    antiStunActive = false
+    if antiStunConn then
+        RunService:UnbindFromRenderStep("KatsukoAntiStun")
+        antiStunConn = nil
+    end
+end
+
+LocalPlayer.CharacterAdded:Connect(function()
+    task.wait(0.8)
+    if antiStunActive then DisableBadStates() end
+    if noclipActive then StartNoclip() end
+end)
+
+ProtectTab:CreateSection("Noclip")
+ProtectTab:CreateToggle({
+    Name = "Ноуклип (сквозь стены)",
+    CurrentValue = Settings.Noclip,
+    Flag = "Noclip",
+    Callback = function(v)
+        Settings.Noclip = v
+        if v then StartNoclip() else StopNoclip() end
+        SaveSettings()
+    end
+})
+
+ProtectTab:CreateSection("Anti-Stun")
+ProtectTab:CreateToggle({
+    Name = "Anti-Stun (не падать от дубинок)",
+    CurrentValue = Settings.AntiStun,
+    Flag = "AntiStun",
+    Callback = function(v)
+        Settings.AntiStun = v
+        if v then StartAntiStun() else StopAntiStun() end
+        SaveSettings()
+    end
+})
+
+-- ==========================================
+-- ВКЛАДКА 5: САЙЛЕНТ-АИМ / НАВОДКА ДУБИНКОЙ
+-- ==========================================
+local BatTab = Window:CreateTab("Дубинка / Аим", 4483362458)
+
+local function GetEquippedBat()
+    local char = GetChar()
+    if not char then return nil end
+    for _, item in ipairs(char:GetChildren()) do
+        if item:IsA("Tool") then
+            return item
+        end
+    end
+    return nil
+end
+
+local function FindNearestTargetPlayer(maxDist)
+    local hrp = GetHRP()
+    if not hrp then return nil end
+    local bestHRP, bestDist = nil, maxDist
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer and plr.Character then
+            local ehrp = plr.Character:FindFirstChild("HumanoidRootPart")
+            local ehum = plr.Character:FindFirstChildOfClass("Humanoid")
+            if ehrp and ehum and ehum.Health > 0 then
+                local d = (hrp.Position - ehrp.Position).Magnitude
+                if d < bestDist then
+                    bestDist = d
+                    bestHRP = ehrp
+                end
+            end
+        end
+    end
+    return bestHRP
+end
+
+RunService.RenderStepped:Connect(function()
+    if not Settings.SilentBatAim then return end
+    local hrp = GetHRP()
+    local targetHRP = FindNearestTargetPlayer(Settings.AimRadius)
+    if not hrp or not targetHRP then return end
+
+    local cam = Workspace.CurrentCamera
+    if cam then
+        local aimPos = targetHRP.Position + Vector3.new(0, 1.2, 0)
+        local targetCF = CFrame.new(cam.CFrame.Position, aimPos)
+        cam.CFrame = cam.CFrame:Lerp(targetCF, math.clamp(Settings.AimSmoothness, 0.05, 1))
+    end
+
+    local flatLook = CFrame.lookAt(hrp.Position, Vector3.new(targetHRP.Position.X, hrp.Position.Y, targetHRP.Position.Z))
+    hrp.CFrame = hrp.CFrame:Lerp(flatLook, math.clamp(Settings.AimSmoothness, 0.05, 1))
+end)
+
+task.spawn(function()
+    while true do
+        if Settings.AutoSwingBat then
+            local targetHRP = FindNearestTargetPlayer(Settings.AimRadius)
+            local tool = GetEquippedBat()
+            if targetHRP and tool then
+                pcall(function()
+                    tool:Activate()
+                end)
+            end
+        end
+        task.wait(0.15)
+    end
+end)
+
+BatTab:CreateSection("Наводка и дубинка по игрокам")
+BatTab:CreateToggle({
+    Name = "Наводка / Сайлент-аим на ближайшего игрока",
+    CurrentValue = Settings.SilentBatAim,
+    Flag = "SilentBatAim",
+    Callback = function(v)
+        Settings.SilentBatAim = v
+        SaveSettings()
+    end
+})
+
+BatTab:CreateToggle({
+    Name = "Авто-удар дубинкой в радиусе",
+    CurrentValue = Settings.AutoSwingBat,
+    Flag = "AutoSwingBat",
+    Callback = function(v)
+        Settings.AutoSwingBat = v
+        SaveSettings()
+    end
+})
+
+BatTab:CreateSlider({
+    Name = "Радиус наводки / удара",
+    Range = { 8, 80 },
+    Increment = 2,
+    Suffix = " studs",
+    CurrentValue = Settings.AimRadius,
+    Flag = "AimRadius",
+    Callback = function(v)
+        Settings.AimRadius = v
+        SaveSettings()
+    end
+})
+
+BatTab:CreateSlider({
+    Name = "Плавность наводки",
+    Range = { 0.1, 1.0 },
+    Increment = 0.05,
+    Suffix = "",
+    CurrentValue = Settings.AimSmoothness,
+    Flag = "AimSmoothness",
+    Callback = function(v)
+        Settings.AimSmoothness = v
+        SaveSettings()
+    end
+})
+
+-- ==========================================
+-- ВКЛАДКА 6: ESP / ТАЙМЕРЫ БАЗ (ИСПРАВЛЕНО)
+-- ==========================================
+local EspTab = Window:CreateTab("ESP / Таймеры", 4483362458)
+local baseESP = {}
+
+local function ClearBaseESP()
+    for _, obj in ipairs(baseESP) do
+        pcall(function()
+            if obj and obj.Parent then
+                obj:Destroy()
+            end
+        end)
+    end
+    table.clear(baseESP)
+end
+
+local function ExtractTimerText(container)
+    for _, desc in ipairs(container:GetDescendants()) do
+        if desc:IsA("TextLabel") then
+            local raw = desc.Text or ""
+            local low = raw:lower()
+            local secs = raw:match("(%d+)%s*s") or raw:match("(%d+)%s*сек") or raw:match(":%s*(%d+)")
+            if low:find("заблокировано") or low:find("locked") then
+                return secs and ("🔒 " .. secs .. "s") or "🔒 Locked", Color3.fromRGB(255, 95, 95)
+            elseif low:find("открыто") or low:find("unlocked") then
+                return "🔓 Открыто", Color3.fromRGB(100, 255, 120)
+            end
+        end
+    end
+    return nil, nil
+end
+
+local function CreateBaseESP(player)
+    local basesRoot = Workspace:FindFirstChild("Bases") or Workspace:FindFirstChild("Base") or Workspace
+    for _, model in ipairs(basesRoot:GetChildren()) do
+        if model:IsA("Model") or model:IsA("Folder") then
+            local matchesPlayer = model.Name:lower():find(player.Name:lower(), 1, true)
+                or model.Name:lower():find(player.DisplayName:lower(), 1, true)
+            if not matchesPlayer then
+                for _, desc in ipairs(model:GetDescendants()) do
+                    if (desc:IsA("StringValue") or desc:IsA("ObjectValue")) then
+                        local valStr = tostring(desc.Value):lower()
+                        if valStr:find(player.Name:lower(), 1, true) then
+                            matchesPlayer = true
+                            break
+                        end
+                    end
+                end
+            end
+
+            if matchesPlayer then
+                local anchor = model:IsA("Model") and (model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart", true))
+                    or model:FindFirstChildWhichIsA("BasePart", true)
+                if not anchor then continue end
+
+                local bb = Instance.new("BillboardGui")
+                bb.Name = "KatsukoBaseTimer"
+                bb.Adornee = anchor
+                bb.Size = UDim2.new(0, 175, 0, 52)
+                bb.StudsOffset = Vector3.new(0, 7, 0)
+                bb.AlwaysOnTop = true
+                bb.Parent = anchor
+
+                local lbl = Instance.new("TextLabel")
+                lbl.Size = UDim2.new(1, 0, 1, 0)
+                lbl.BackgroundTransparency = 0.35
+                lbl.BackgroundColor3 = Color3.fromRGB(15, 15, 20)
+                lbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+                lbl.Font = Enum.Font.GothamBold
+                lbl.TextSize = 13
+                lbl.Text = player.DisplayName .. "\nПоиск таймера..."
+                lbl.Parent = bb
+
+                table.insert(baseESP, bb)
+
+                task.spawn(function()
+                    while Settings.ShowBaseTimers and bb.Parent and player.Parent do
+                        local statusText, statusColor = ExtractTimerText(model)
+                        if not statusText then
+                            statusText = "⏱ Таймер не найден"
+                            statusColor = Color3.fromRGB(210, 210, 210)
+                        end
+                        lbl.Text = player.DisplayName .. "\n" .. statusText
+                        lbl.TextColor3 = statusColor
+                        task.wait(0.4)
+                    end
+                    if bb and bb.Parent then
+                        bb:Destroy()
+                    end
+                end)
+            end
+        end
+    end
+end
+
+local function RebuildAllBaseESP()
+    ClearBaseESP()
+    if not Settings.ShowBaseTimers then return end
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer then
+            pcall(CreateBaseESP, plr)
+        end
+    end
+end
+
+EspTab:CreateSection("ESP баз и таймеры")
+EspTab:CreateToggle({
+    Name = "Показывать таймеры баз",
+    CurrentValue = Settings.ShowBaseTimers,
+    Flag = "ShowBaseTimers",
+    Callback = function(v)
+        Settings.ShowBaseTimers = v
+        SaveSettings()
+        RebuildAllBaseESP()
+    end
+})
+
+EspTab:CreateButton({
+    Name = "Обновить ESP сейчас",
+    Callback = function()
+        RebuildAllBaseESP()
+        Rayfield:Notify({ Title = "ESP", Content = "Таймеры баз обновлены", Duration = 3 })
+    end
+})
+
+-- ==========================================
+-- ВКЛАДКА 7: BRAINROTS (УВЕДОМЛЕНИЯ + АНТЕННА 15С)
+-- ==========================================
+local BrainrotTab = Window:CreateTab("Brainrots", 4483362458)
+
+local RarityList = {
+    "Brainrot God",
+    "Бог брейнрота",
+    "Secret",
+    "Секрет",
+    "Mythic",
+    "Мифический",
+    "Legendary",
+    "Легендарный",
+    "Epic",
+    "Эпический",
+    "Rare",
+    "Редкий",
+    "Diamond",
+    "Rainbow",
+    "Lucky Blocks"
+}
+
+local alertedObjects = {}
+
+local function SpawnAntennaBeacon(targetObj, rarityName, duration)
+    local part = targetObj:IsA("BasePart") and targetObj
+        or (targetObj:IsA("Model") and (targetObj.PrimaryPart or targetObj:FindFirstChildWhichIsA("BasePart", true)))
+        or targetObj:FindFirstChildWhichIsA("BasePart", true)
+    if not part then return end
+
+    local folder = Instance.new("Folder")
+    folder.Name = "KatsukoBrainrotAntenna"
+    folder.Parent = Workspace
+
+    -- Яркий столб-антенна сверху
+    local antenna = Instance.new("Part")
+    antenna.Name = "AntennaBeamPart"
+    antenna.Anchored = true
+    antenna.CanCollide = false
+    antenna.Material = Enum.Material.Neon
+    antenna.Color = Color3.fromRGB(255, 45, 85)
+    antenna.Transparency = 0.2
+    antenna.Size = Vector3.new(1.2, 45, 1.2)
+    antenna.CFrame = CFrame.new(part.Position + Vector3.new(0, 24, 0))
+    antenna.Parent = folder
+
+    -- Верхушка-маяк
+    local tip = Instance.new("Part")
+    tip.Name = "AntennaTip"
+    tip.Anchored = true
+    tip.CanCollide = false
+    tip.Shape = Enum.PartType.Ball
+    tip.Material = Enum.Material.Neon
+    tip.Color = Color3.fromRGB(255, 230, 50)
+    tip.Size = Vector3.new(3.5, 3.5, 3.5)
+    tip.CFrame = CFrame.new(part.Position + Vector3.new(0, 47, 0))
+    tip.Parent = folder
+
+    -- Подсветка самого объекта
+    local hl = Instance.new("Highlight")
+    hl.FillColor = Color3.fromRGB(255, 50, 90)
+    hl.OutlineColor = Color3.fromRGB(255, 240, 60)
+    hl.FillTransparency = 0.35
+    hl.Adornee = targetObj:IsA("Model") and targetObj or part
+    hl.Parent = folder
+
+    -- Метка над антенной с таймером
+    local bb = Instance.new("BillboardGui")
+    bb.Size = UDim2.new(0, 220, 0, 55)
+    bb.StudsOffset = Vector3.new(0, 50, 0)
+    bb.AlwaysOnTop = true
+    bb.Parent = part
+
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, 0, 1, 0)
+    lbl.BackgroundColor3 = Color3.fromRGB(20, 10, 25)
+    lbl.BackgroundTransparency = 0.2
+    lbl.TextColor3 = Color3.fromRGB(255, 235, 70)
+    lbl.Font = Enum.Font.GothamBold
+    lbl.TextSize = 13
+    lbl.Parent = bb
+
+    task.spawn(function()
+        local left = duration or 15
+        while left > 0 and folder.Parent do
+            local curPos = part and part.Parent and part.Position or antenna.Position
+            antenna.CFrame = CFrame.new(curPos + Vector3.new(0, 24, 0))
+            tip.CFrame = CFrame.new(curPos + Vector3.new(0, 47, 0))
+            lbl.Text = string.format("🚨 %s\nАнтенна: %ds", rarityName, math.ceil(left))
+            task.wait(0.25)
+            left -= 0.25
+        end
+        if folder and folder.Parent then folder:Destroy() end
+        if bb and bb.Parent then bb:Destroy() end
+    end)
+end
+
+local function MatchesSelectedRarity(obj)
+    local targetRarity = tostring(Settings.AlertRarity or ""):lower()
+    if targetRarity == "" then return false end
+
+    local attrRarity = obj:GetAttribute("Rarity") or obj:GetAttribute("Tier") or obj:GetAttribute("Rare")
+    if attrRarity and tostring(attrRarity):lower():find(targetRarity, 1, true) then
+        return true
+    end
+
+    if tostring(obj.Name):lower():find(targetRarity, 1, true) then
+        return true
+    end
+
+    for _, desc in ipairs(obj:GetDescendants()) do
+        if desc:IsA("TextLabel") and tostring(desc.Text):lower():find(targetRarity, 1, true) then
+            return true
+        end
+    end
+
+    return false
+end
+
+local function IsOnRedCarpet(obj)
+    local cur = obj
+    while cur and cur ~= Workspace do
+        local n = cur.Name:lower()
+        if n:find("carpet") or n:find("дорож") or n:find("conveyor") or n:find("spawn") or n:find("drop") then
+            return true
+        end
+        cur = cur.Parent
+    end
+    return true -- если папка дорожки названа иначе, всё равно проверяем объекты в мире
+end
+
+local function HandlePotentialBrainrot(obj)
+    if not Settings.BrainrotAlerts then return end
+    if alertedObjects[obj] then return end
+    if not (obj:IsA("Model") or obj:IsA("BasePart")) then return end
+    if not IsOnRedCarpet(obj) then return end
+
+    task.wait(0.2) -- ждём прогрузки BillboardGui и атрибутов
+    if not obj or not obj.Parent or alertedObjects[obj] then return end
+
+    if MatchesSelectedRarity(obj) then
+        alertedObjects[obj] = true
+        PlayAlertSound()
+        Rayfield:Notify({
+            Title = "🚨 НАЙДЕН БРЕЙНРОТ!",
+            Content = Settings.AlertRarity .. " (" .. obj.Name .. ") — антенна на 15 сек!",
+            Duration = 8
+        })
+        SpawnAntennaBeacon(obj, Settings.AlertRarity, Settings.AntennaDuration)
+    end
+end
+
+Workspace.DescendantAdded:Connect(function(desc)
+    if desc:IsA("Model") or desc:IsA("BillboardGui") or desc:IsA("TextLabel") then
+        local target = desc:IsA("Model") and desc or desc:FindFirstAncestorOfClass("Model")
+        if target then
+            task.spawn(HandlePotentialBrainrot, target)
+        end
+    end
+end)
+
+BrainrotTab:CreateSection("Уведомления о редкости")
+BrainrotTab:CreateDropdown({
+    Name = "Выберите редкость",
+    Options = RarityList,
+    CurrentOption = Settings.AlertRarity,
+    Flag = "AlertRarity",
+    Callback = function(opt)
+        local chosen = type(opt) == "table" and opt[1] or opt
+        Settings.AlertRarity = tostring(chosen)
+        SaveSettings()
+    end
+})
+
+BrainrotTab:CreateToggle({
+    Name = "Уведомления + антенна (15 сек.)",
+    CurrentValue = Settings.BrainrotAlerts,
+    Flag = "BrainrotAlerts",
+    Callback = function(v)
+        Settings.BrainrotAlerts = v
+        SaveSettings()
+    end
+})
+
+BrainrotTab:CreateButton({
+    Name = "Проверить звук и антенну",
+    Callback = function()
+        PlayAlertSound()
+        local hrp = GetHRP()
+        if hrp then
+            SpawnAntennaBeacon(hrp, Settings.AlertRarity .. " (Тест)", 15)
+        end
+        Rayfield:Notify({ Title = "Тест", Content = "Звук и антенна на 15 сек. запущены", Duration = 3 })
+    end
+})
+
+-- ==========================================
+-- ВКЛАДКА 8: ТЕМЫ (ИСПРАВЛЕНО)
+-- ==========================================
+local ThemeTab = Window:CreateTab("Темы", 4483362458)
+local themeList = { "Default", "AmberGlow", "Amethyst", "Bloom", "DarkBlue", "Green", "Light", "Ocean", "Serenity" }
+
+ThemeTab:CreateSection("Оформление интерфейса")
+ThemeTab:CreateDropdown({
+    Name = "Тема",
+    Options = themeList,
+    CurrentOption = Settings.Theme,
+    Flag = "ThemeDropdown",
+    Callback = function(opt)
+        local chosen = type(opt) == "table" and opt[1] or opt
+        ApplyTheme(tostring(chosen))
+        Rayfield:Notify({ Title = "Тема", Content = "Выбрана тема: " .. tostring(chosen), Duration = 2.5 })
+    end
+})
+
+-- ==========================================
+-- ФОНОВЫЕ ЦИКЛЫ
+-- ==========================================
+task.spawn(function()
+    while true do
+        if Settings.AutoSteal then
+            local p, part = FindNearestStealPrompt()
+            if p then
+                FastSteal(p, part)
+            end
+            task.wait(Settings.StealDelay)
+        else
+            task.wait(0.3)
+        end
+    end
+end)
+
+task.spawn(function()
+    while true do
+        if Settings.AutoCollect then
+            local hrp = GetHRP()
+            if hrp then
+                for _, desc in ipairs(Workspace:GetDescendants()) do
+                    if desc:IsA("ProximityPrompt") and desc.Enabled then
+                        local txt = ((desc.ActionText or "") .. " " .. desc.Name):lower()
+                        if txt:find("собрать") or txt:find("collect") then
+                            local part = GetPromptPart(desc)
+                            if part and (hrp.Position - part.Position).Magnitude < 35 then
+                                FirePrompt(desc)
+                            end
+                        end
+                    end
+                end
+            end
+            task.wait(Settings.CollectDelay)
+        else
+            task.wait(0.5)
+        end
+    end
+end)
+
+task.spawn(function()
+    while true do
+        if Settings.ShowBaseTimers then
+            RebuildAllBaseESP()
+        end
+        task.wait(5)
+    end
+end)
+
+LocalPlayer.Idled:Connect(function()
+    if Settings.AntiAFK then
+        pcall(function()
+            VirtualUser:CaptureController()
+            VirtualUser:ClickButton2(Vector2.new())
+        end)
+    end
+end)
+
+if Settings.Noclip then StartNoclip() end
+if Settings.AntiStun then StartAntiStun() end
+
+Rayfield:Notify({
+    Title = "KATSKUKO HUB v1.3",
+    Content = "Скрипт загружен и готов к работе!",
+    Duration = 4
+})
